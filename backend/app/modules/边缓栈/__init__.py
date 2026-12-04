@@ -96,7 +96,20 @@ CREATE TABLE IF NOT EXISTS 空桩 (
 
 def 清场归零(c) -> dict:
     初始化(c)
-    for t in ("云落册", "补传轨", "溢弃账", "溢弃策", "水位钉", "入帧簿", "缓环仓", "边节点"):
+    from app.modules import 补传幂等键
+
+    补传幂等键.初始化(c)
+    for t in (
+        "合并键封印",
+        "云落册",
+        "补传轨",
+        "溢弃账",
+        "溢弃策",
+        "水位钉",
+        "入帧簿",
+        "缓环仓",
+        "边节点",
+    ):
         c.execute(f"DELETE FROM {t}")
     ts = 现在()
     c.execute(
@@ -138,7 +151,14 @@ def 情览(c) -> dict:
         "溢弃行": c.execute("SELECT COUNT(*) FROM 溢弃账").fetchone()[0],
         "补传窗": c.execute("SELECT COUNT(*) FROM 补传轨 WHERE 态='开'").fetchone()[0],
         "云落行": c.execute("SELECT COUNT(*) FROM 云落册").fetchone()[0],
+        **_键计数(c),
     }
+
+
+def _键计数(c) -> dict:
+    from app.modules import 补传幂等键
+
+    return 补传幂等键.印计数(c)
 
 
 def _环(c, 环号: str = "环-节甲"):
@@ -315,6 +335,26 @@ def 冲补一截(c, 窗号: str = "", 环号: str = "环-节甲") -> dict:
         ).fetchone()[0]
         c.execute("UPDATE 缓环仓 SET 已用=? WHERE 环号=?", (已用, 窗["环号"]))
     c.execute("UPDATE 补传轨 SET 态='收' WHERE 窗号=?", (窗["窗号"],))
+    # 无键旧路径也落一条「无键」封印：云落行必须有归属，缓核对才能查无印
+    if 落:
+        from app.modules import 补传幂等键
+
+        补传幂等键.初始化(c)
+        落号文 = "|".join(落)
+        c.execute(
+            "INSERT INTO 合并键封印(合并键,请求键,窗号,环号,落号摘要,落号集,态,封时) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                新号(补传幂等键.合并键前缀),
+                "",
+                窗["窗号"],
+                窗["环号"],
+                摘要(落号文),
+                落号文,
+                "无键",
+                ts,
+            ),
+        )
     c.commit()
     return {"窗号": 窗["窗号"], "落数": len(落), "情览": 情览(c)}
 
@@ -362,13 +402,83 @@ def 缓核对(c, 环号: str = "环-节甲") -> dict:
         == 0
     )
     ok = 位通 and 水通 and 云通 and not 半截脏
+    幂 = _幂等核对(c)
+    ok = ok and 幂["幂等通"]
     return {
         "核对位": "通过" if ok else "未过",
         "环占用对齐": 位通,
         "水位未越尾": 水通,
         "半截脏": 半截脏,
         "云落行": 云落,
+        **幂,
         "情览": 情览(c),
+    }
+
+
+def _幂等核对(c) -> dict:
+    from app.modules import 补传幂等键
+
+    补传幂等键.初始化(c)
+    印们 = c.execute(
+        "SELECT * FROM 合并键封印 ORDER BY 封时"
+    ).fetchall()
+    键行 = []
+    摘要不符 = 0
+    落号失迹 = 0
+    for 印 in 印们:
+        落号集 = 印["落号集"].split("|") if 印["落号集"] else []
+        重算 = 摘要(印["落号集"])
+        if 重算 != 印["落号摘要"]:
+            摘要不符 += 1
+        for 落号 in 落号集:
+            if not c.execute(
+                "SELECT 1 FROM 云落册 WHERE 落号=?", (落号,)
+            ).fetchone():
+                落号失迹 += 1
+        键行.append({
+            "请求键": 印["请求键"],
+            "合并键": 印["合并键"],
+            "窗号": 印["窗号"],
+            "态": 印["态"],
+            "落号摘要": 印["落号摘要"],
+            "落数": len(落号集),
+        })
+    同窗多印 = c.execute(
+        "SELECT COUNT(*) FROM ("
+        "SELECT 窗号 FROM 合并键封印 GROUP BY 窗号 HAVING COUNT(DISTINCT 合并键)>1"
+        ")"
+    ).fetchone()[0]
+    云落重帧 = c.execute(
+        "SELECT COUNT(*) FROM ("
+        "SELECT 帧号 FROM 云落册 GROUP BY 帧号 HAVING COUNT(*)>1"
+        ")"
+    ).fetchone()[0]
+    半写键 = c.execute(
+        "SELECT COUNT(*) FROM 合并键封印 WHERE 态='半写'"
+    ).fetchone()[0]
+    # 无印云落：云落册里有行却不归任何封印管（抽键/半截未记账）。
+    # 无键旧路径落云时自带「无键」封印，故此处凡云落不在管即红。
+    无印云落 = 0
+    云落号 = {r[0] for r in c.execute("SELECT 落号 FROM 云落册").fetchall()}
+    if 云落号:
+        在管落号 = set()
+        for 印 in 印们:
+            if 印["落号集"]:
+                在管落号.update(印["落号集"].split("|"))
+        无印云落 = len(云落号 - 在管落号)
+    幂等通 = not (
+        同窗多印 or 云落重帧 or 半写键 or 摘要不符 or 落号失迹 or 无印云落
+    )
+    return {
+        "幂等核对": "通过" if 幂等通 else "未过",
+        "幂等通": 幂等通,
+        "同窗多印": 同窗多印,
+        "云落重帧": 云落重帧,
+        "半写键": 半写键,
+        "无印云落": 无印云落,
+        "摘要不符": 摘要不符,
+        "落号失迹": 落号失迹,
+        "键行": 键行,
     }
 
 
@@ -382,6 +492,7 @@ def 列表(c, 表: str) -> list[dict]:
         "溢弃账",
         "补传轨",
         "云落册",
+        "合并键封印",
         "空桩",
     }
     if 表 not in 允许:

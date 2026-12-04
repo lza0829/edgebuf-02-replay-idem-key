@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.db import 连接
-from app.modules import 边缓栈
+from app.modules import 补传幂等键, 边缓栈
 
 api = APIRouter()
 
@@ -25,6 +25,7 @@ class 溢策体(BaseModel):
 class 窗体(BaseModel):
     环号: str = "环-节甲"
     窗号: str = ""
+    请求键: str = ""
 
 
 def _run(fn, *a, **k):
@@ -74,7 +75,20 @@ def 开补传窗(body: 窗体):
 
 @api.post("/api/冲补一截")
 def 冲补一截(body: 窗体):
-    return _run(边缓栈.冲补一截, body.窗号, body.环号)
+    return _run(
+        补传幂等键.冲补幂等,
+        body.窗号,
+        body.环号,
+        body.请求键.strip(),
+    )
+
+
+@api.get("/api/合并键封印")
+def 合并键封印(请求键: str = ""):
+    def _查(c):
+        return 补传幂等键.封印查(c, 请求键.strip() or None)
+
+    return _run(_查)
 
 
 @api.post("/api/半截清缓")

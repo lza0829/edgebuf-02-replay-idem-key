@@ -108,6 +108,16 @@ button.次 {
 }
 button.珀 { background: var(--珀); color: #1a1505; border-color: var(--珀深); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
+input {
+  font: inherit;
+  padding: 8px 12px;
+  border: 1px solid var(--线);
+  border-radius: 10px;
+  min-width: 200px;
+}
+input:focus { outline: 2px solid var(--松); outline-offset: 1px; }
+.红 { color: #a33b2b; font-weight: 700; }
+.绿 { color: #1d7a4d; font-weight: 700; }
 .错 { color: #a33b2b; font-weight: 700; margin: 8px 0; }
 .徽 {
   display: inline-flex;

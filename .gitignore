@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# 本地运行数据（含测试隔离库）
+backend/data/
+backend/data-*/
+
+# 前端依赖与构建
+frontend/node_modules/
+frontend/dist/
+
+# 对撞料袋是交付物，保留
+!scripts/replay_merge_hit/
+!scripts/replay_merge_torn/
